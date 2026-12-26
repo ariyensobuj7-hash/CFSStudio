@@ -48,7 +48,7 @@ private fun readInfo(context: android.content.Context, uri: Uri): Info? {
     }
 }
 
-private fun readFps(context: android.content.Context, uri: Uri): Int {
+fun readFps(context: android.content.Context, uri: Uri): Int {
     val extractor = android.media.MediaExtractor()
     return try {
         extractor.setDataSource(context, uri, null)
@@ -91,6 +91,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     var mute by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("None") }
     var flip by remember { mutableStateOf(false) }
+    var fade by remember { mutableStateOf(false) }
+    var subtitles by remember { mutableStateOf("") }
+    var cuts by remember { mutableStateOf(listOf<Long>()) }
+    var removed by remember { mutableStateOf(setOf<Long>()) }
     var brightness by remember { mutableFloatStateOf(0f) }
     var contrast by remember { mutableFloatStateOf(0f) }
     var saturation by remember { mutableFloatStateOf(0f) }
@@ -112,14 +116,20 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         view.keepScreenOn = job != null
         onDispose { view.keepScreenOn = false }
     }
-    fun item() = MediaItem.Builder().setUri(uri).setClippingConfiguration(
-        MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(range.start.toLong())
-            .setEndPositionMs(range.endInclusive.toLong())
-            .build()
-    ).build()
+    fun segments(): List<Pair<Long, Long>> {
+        val inside = cuts.filter { it > range.start + 300 && it < range.endInclusive - 300 }.distinct().sorted()
+        return (listOf(range.start.toLong()) + inside + range.endInclusive.toLong()).zipWithNext()
+    }
+    fun kept() = segments().filter { it.first !in removed }.ifEmpty { segments() }
+    fun clips() = kept().map { (from, to) ->
+        MediaItem.Builder().setUri(uri).setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build()
+        ).build()
+    }
+    fun playhead() = (kept().getOrNull(player.currentMediaItemIndex)?.first ?: range.start.toLong()) +
+        player.currentPosition
     fun reload() {
-        player.setMediaItem(item())
+        player.setMediaItems(clips())
         player.prepare()
     }
     LaunchedEffect(Unit) { reload() }
@@ -139,7 +149,8 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             .put("uri", uri.toString()).put("start", range.start.toDouble()).put("end", range.endInclusive.toDouble())
             .put("speed", speed.toDouble()).put("volume", volume.toDouble()).put("rotation", rotation)
             .put("res", resolution ?: 0).put("fps", fps ?: 0).put("mbps", mbps ?: 0)
-            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip)
+            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip).put("fade", fade).put("subs", subtitles)
+            .put("cuts", cuts.joinToString(",")).put("removed", removed.joinToString(","))
             .put("bright", brightness.toDouble()).put("contrast", contrast.toDouble()).put("sat", saturation.toDouble()).put("caption", caption)
             .put("second", second?.toString() ?: "").put("music", music?.toString() ?: "")
             .put("ratio", ratio?.let { "${it.first}:${it.second}" } ?: "")
@@ -156,6 +167,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             mute = p.getBoolean("mute")
             filter = p.optString("filter", "None")
             flip = p.optBoolean("flip")
+            fade = p.optBoolean("fade")
+            subtitles = p.optString("subs")
+            cuts = p.optString("cuts").split(",").mapNotNull { it.toLongOrNull() }
+            removed = p.optString("removed").split(",").mapNotNull { it.toLongOrNull() }.toSet()
             brightness = p.optDouble("bright", 0.0).toFloat()
             contrast = p.optDouble("contrast", 0.0).toFloat()
             saturation = p.optDouble("sat", 0.0).toFloat()
@@ -214,6 +229,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             factory = { PlayerView(it).apply { this.player = player } },
             modifier = Modifier.fillMaxWidth().weight(1f)
         )
+        Timeline(uri, info.durationMs)
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { step(-1) }, enabled = job == null) { Text("Undo") }
             TextButton(onClick = { step(1) }, enabled = job == null && position < history.lastIndex) { Text("Redo") }
@@ -245,6 +261,29 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                             valueRange = 0f..info.durationMs.toFloat(),
                             enabled = job == null
                         )
+                        FilledTonalButton(onClick = { cuts = cuts + playhead(); reload() }, enabled = job == null) {
+                            Text("✂ Split at current position")
+                        }
+                        val parts = segments()
+                        if (parts.size > 1) {
+                            Text("Tap a part to remove or keep it")
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                parts.forEachIndexed { i, (from, to) ->
+                                    FilterChip(
+                                        selected = from !in removed,
+                                        onClick = {
+                                            if (from in removed) removed = removed - from
+                                            else if (kept().size > 1) removed = removed + from
+                                            reload()
+                                        },
+                                        label = { Text("Part ${i + 1}: %.1f-%.1f s".format(from / 1000f, to / 1000f)) }
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { cuts = emptyList(); removed = emptySet(); reload() }) { Text("Clear splits") }
+                        }
+                        FilterChip(selected = fade, onClick = { fade = !fade },
+                            label = { Text("Fade transition between parts (seen in export)") })
                         Choices("Speed", listOf(0.5f, 1f, 1.5f, 2f), speed, { "${it}x" }) { speed = it }
                         Choices("Rotate left", listOf(0, 90, 180, 270), rotation, { "$it°" }) { rotation = it }
                         FilterChip(selected = flip, onClick = { flip = !flip }, label = { Text("Flip (mirror)") })
@@ -269,8 +308,12 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                     }
                     2 -> {
                         OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
+                        OutlinedTextField(subtitles, { subtitles = it }, Modifier.fillMaxWidth(), minLines = 3,
+                            label = { Text("Subtitles (English), one per line") },
+                            placeholder = { Text("1-4 Hello everyone") })
+                        Text("Format: start-end text, in seconds of the exported video. Seen in export.")
                         FilledTonalButton(onClick = {
-                            val at = range.start.toLong() + player.currentPosition
+                            val at = playhead()
                             scope.launch { message = saveFrame(context, uri, at) }
                         }) { Text("Save current frame as photo") }
                     }
@@ -298,7 +341,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                             { if (it) "H.265" else "H.264" }) { hevc = it }
                         mbps?.let {
                             val secondMs = second?.let { u -> readInfo(context, u)?.durationMs } ?: 0L
-                            val seconds = (range.endInclusive - range.start + secondMs) / 1000 / speed
+                            val seconds = (kept().sumOf { p -> p.second - p.first } + secondMs) / 1000f / speed
                             Text("Estimated size: about %.0f MB".format((it * 1_000_000 + 128_000) * seconds / 8 / 1_000_000))
                         }
                         Text("Stay on this screen until export finishes.")
@@ -323,9 +366,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                         h = w * y / x
                     }
                 }
-                val items = listOfNotNull(item(), second?.let { MediaItem.fromUri(it) })
+                val items = clips() + listOfNotNull(second?.let { MediaItem.fromUri(it) })
                 job = export(context, items, speed, rotation, w / 2 * 2, h / 2 * 2, hevc, mute, filter, flip, caption,
-                    volume, fps, mbps, ratio != null, music, brightness, contrast, saturation) {
+                    volume, fps, mbps, ratio != null, music, brightness, contrast, saturation,
+                    fade, subtitles) {
                     job = null
                     message = it
                 }
@@ -338,7 +382,8 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         }
         TabRow(selectedTabIndex = tab) {
             listOf("Edit", "Color", "Text", "Audio", "Export").forEachIndexed { i, name ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name, maxLines = 1) })
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name, maxLines = 1) },
+                    icon = { Text(listOf("✂️", "🎨", "🔤", "🎵", "🚀")[i]) })
             }
         }
     }

@@ -54,7 +54,6 @@ class MainActivity : ComponentActivity() {
     private fun Home(settings: @Composable () -> Unit) {
         var video by remember { mutableStateOf<Uri?>(null) }
         var project by remember { mutableStateOf<org.json.JSONObject?>(null) }
-        var recent by remember { mutableStateOf(listOf<org.json.JSONObject>()) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
             if (it != null) {
                 project = null
@@ -70,35 +69,54 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        var page by remember { mutableStateOf("home") }
+        BackHandler(enabled = page != "home") { page = "home" }
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val blue = Brush.horizontalGradient(listOf(Color(0xFF1246A8), Color(0xFF2F9BFF)))
-            Column(Modifier.fillMaxWidth().background(blue, RoundedCornerShape(20.dp)).padding(20.dp)) {
-                Text("Copyright Free Studio", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                Text("Edit only videos you own or have permission to use. Editing does not remove copyright.",
-                    color = Color.White)
-            }
-            Button(onClick = { picker.launch(arrayOf("video/*")) }, Modifier.fillMaxWidth()) {
-                Text("+ Create New Project")
-            }
-            LinkImport { project = null; video = it }
-            FilledTonalButton(onClick = {
-                recent = getSharedPreferences("projects", MODE_PRIVATE).all.values
-                    .map { org.json.JSONObject(it as String) }
-            }) { Text("Recent projects") }
-            recent.forEachIndexed { i, p ->
-                TextButton(onClick = {
-                    project = p
-                    video = Uri.parse(p.getString("uri"))
-                    recent = emptyList()
-                }) {
-                    Text("Project ${i + 1}: ${Uri.parse(p.getString("uri")).lastPathSegment}")
+            if (page != "home") TextButton(onClick = { page = "home" }) { Text("‹ Home") }
+            when (page) {
+                "home" -> {
+                    Hero()
+                    FeatureCard("＋", "Create New Project", "Pick a video and start editing",
+                        listOf(Color(0xFF1565D8), Color(0xFF00B4D8)), Modifier.fillMaxWidth()) {
+                        picker.launch(arrayOf("video/*"))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FeatureCard("🔗", "Video link", "Direct file links",
+                            listOf(Color(0xFF6A35D9), Color(0xFFB05CFF)), Modifier.weight(1f)) { page = "link" }
+                        FeatureCard("📁", "Projects", "Continue editing",
+                            listOf(Color(0xFF0B7A75), Color(0xFF17C3A2)), Modifier.weight(1f)) { page = "recent" }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FeatureCard("🎬", "Exports", "Play and share",
+                            listOf(Color(0xFFC2410C), Color(0xFFF59E0B)), Modifier.weight(1f)) { page = "history" }
+                        FeatureCard("⚙️", "Settings", "Theme and defaults",
+                            listOf(Color(0xFF334155), Color(0xFF64748B)), Modifier.weight(1f)) { page = "settings" }
+                    }
+                    Text("Edit only videos you own or have permission to use. Editing does not remove copyright.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
+                "link" -> LinkImport { project = null; video = it }
+                "recent" -> {
+                    val saved = remember {
+                        getSharedPreferences("projects", MODE_PRIVATE).all.values
+                            .map { org.json.JSONObject(it as String) }
+                    }
+                    if (saved.isEmpty()) Text("No saved projects yet.")
+                    saved.forEachIndexed { i, p ->
+                        FilledTonalButton(onClick = {
+                            project = p
+                            video = Uri.parse(p.getString("uri"))
+                        }, Modifier.fillMaxWidth()) {
+                            Text("Project ${i + 1}: ${Uri.parse(p.getString("uri")).lastPathSegment}")
+                        }
+                    }
+                }
+                "history" -> History()
+                else -> settings()
             }
-            History()
-            settings()
         }
     }
 }

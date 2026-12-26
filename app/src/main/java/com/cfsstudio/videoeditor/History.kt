@@ -34,7 +34,8 @@ private fun load(context: Context): List<Saved> {
             val size = Formatter.formatFileSize(context, c.getLong(4))
             list += Saved(
                 ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, c.getLong(0)),
-                "${c.getString(1)}\n${c.getInt(2)}x${c.getInt(3)}, $size, $date"
+                "${c.getString(1)}\n${c.getInt(2)}x${c.getInt(3)}, $size, $date, " +
+                    "${readFps(context, ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, c.getLong(0)))} FPS"
             )
         }
     }

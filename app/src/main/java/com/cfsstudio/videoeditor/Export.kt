@@ -36,9 +36,9 @@ import java.io.File
 fun export(
     context: Context, items: List<MediaItem>, speed: Float, rotation: Int,
     width: Int, height: Int, hevc: Boolean, mute: Boolean, filter: String, flip: Boolean, caption: String,
-    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, brightness: Float, contrast: Float, saturation: Float, done: (String) -> Unit
+    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, brightness: Float, contrast: Float, saturation: Float, fade: Boolean, subtitles: String, done: (String) -> Unit
 ): Transformer {
-    fun edited(item: MediaItem, first: Boolean): EditedMediaItem {
+    fun edited(item: MediaItem, first: Boolean, offsetMs: Long, lengthMs: Long?): EditedMediaItem {
         val video = mutableListOf<Effect>()
         val audio = mutableListOf<AudioProcessor>()
         if (speed != 1f) {
@@ -57,6 +57,8 @@ fun export(
             if (crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
         if (caption.isNotBlank()) video += textEffect(caption, height)
+        if (subtitles.isNotBlank()) video += subtitleEffect(subtitles, height, offsetMs)
+        if (fade) video += fadeEffect(lengthMs)
         return EditedMediaItem.Builder(item).setRemoveAudio(mute).setEffects(Effects(audio, video)).build()
     }
 
@@ -89,7 +91,14 @@ fun export(
             }
         })
         .build()
-    val clips = items.mapIndexed { i, item -> edited(item, i == 0) }
+    var offset = 0L
+    val clips = items.map { item ->
+        val cut = item.clippingConfiguration
+        val length = if (cut.endPositionMs == androidx.media3.common.C.TIME_END_OF_SOURCE) null
+            else ((cut.endPositionMs - cut.startPositionMs) / speed).toLong()
+        val main = item.localConfiguration?.uri == items[0].localConfiguration?.uri
+        edited(item, main, offset, length).also { offset += length ?: 0L }
+    }
     val tracks = mutableListOf(EditedMediaItemSequence(clips))
     if (music != null) {
         val song = EditedMediaItem.Builder(MediaItem.fromUri(music)).setRemoveVideo(true).build()
