@@ -13,6 +13,10 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.RgbFilter
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.TextureOverlay
 import com.google.common.collect.ImmutableList
@@ -31,7 +35,7 @@ import java.io.File
 
 fun export(
     context: Context, items: List<MediaItem>, speed: Float, rotation: Int,
-    width: Int, height: Int, hevc: Boolean, mute: Boolean, gray: Boolean, caption: String,
+    width: Int, height: Int, hevc: Boolean, mute: Boolean, filter: String, flip: Boolean, caption: String,
     volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, done: (String) -> Unit
 ): Transformer {
     fun edited(item: MediaItem, first: Boolean): EditedMediaItem {
@@ -54,7 +58,17 @@ fun export(
             width, height,
             if (crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
-        if (gray) video += RgbFilter.createGrayscaleFilter()
+        if (flip) video += ScaleAndRotateTransformation.Builder().setScale(-1f, 1f).build()
+        fun tint(r: Float, b: Float) = RgbAdjustment.Builder().setRedScale(r).setBlueScale(b).build()
+        when (filter) {
+            "Black & white" -> video += RgbFilter.createGrayscaleFilter()
+            "Invert" -> video += RgbFilter.createInvertedFilter()
+            "Warm" -> video += tint(1.15f, 0.85f)
+            "Cool" -> video += tint(0.85f, 1.15f)
+            "Vivid" -> video += HslAdjustment.Builder().adjustSaturation(35f).build()
+            "Bright" -> video += Brightness(0.12f)
+            "Contrast" -> video += Contrast(0.25f)
+        }
         if (caption.isNotBlank()) {
             val text = SpannableString(caption)
             text.setSpan(AbsoluteSizeSpan(height / 15), 0, text.length, 0)

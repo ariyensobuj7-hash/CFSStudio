@@ -7,7 +7,15 @@ import android.net.Uri
 import android.provider.MediaStore.Video.Media
 import android.text.format.DateFormat
 import android.text.format.Formatter
+import android.util.Size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +47,14 @@ fun History() {
     var items by remember { mutableStateOf(load(context)) }
     FilledTonalButton(onClick = { items = load(context) }) { Text("Refresh export history") }
     items.forEach { video ->
+        val picture by produceState<ImageBitmap?>(null, video.uri) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.loadThumbnail(video.uri, Size(640, 360), null).asImageBitmap()
+                }.getOrNull()
+            }
+        }
+        picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp)) }
         Text(video.details)
         Row {
             TextButton(onClick = {

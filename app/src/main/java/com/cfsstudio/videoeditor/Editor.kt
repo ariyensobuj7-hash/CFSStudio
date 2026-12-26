@@ -24,6 +24,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private data class Info(val width: Int, val height: Int, val durationMs: Long)
 
@@ -86,7 +87,9 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     if (fps != null && fps!! >= sourceFps) fps = null
     var message by remember { mutableStateOf("") }
     var mute by remember { mutableStateOf(false) }
-    var gray by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("None") }
+    var flip by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var caption by remember { mutableStateOf("") }
     var second by remember { mutableStateOf<Uri?>(null) }
     val addClip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
@@ -131,7 +134,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             .put("uri", uri.toString()).put("start", range.start.toDouble()).put("end", range.endInclusive.toDouble())
             .put("speed", speed.toDouble()).put("volume", volume.toDouble()).put("rotation", rotation)
             .put("res", resolution ?: 0).put("fps", fps ?: 0).put("mbps", mbps ?: 0)
-            .put("hevc", hevc).put("mute", mute).put("gray", gray).put("caption", caption)
+            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip).put("caption", caption)
             .put("second", second?.toString() ?: "").put("music", music?.toString() ?: "")
             .put("ratio", ratio?.let { "${it.first}:${it.second}" } ?: "")
     }
@@ -145,7 +148,8 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             mbps = p.optInt("mbps").takeIf { it > 0 }
             hevc = p.getBoolean("hevc")
             mute = p.getBoolean("mute")
-            gray = p.getBoolean("gray")
+            filter = p.optString("filter", "None")
+            flip = p.optBoolean("flip")
             caption = p.getString("caption")
             second = p.optString("second").takeIf { it.isNotEmpty() }?.let(Uri::parse)
             music = p.optString("music").takeIf { it.isNotEmpty() }?.let(Uri::parse)
@@ -189,6 +193,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         valueRange = 0f..info.durationMs.toFloat(),
         enabled = job == null
     )
+    FilledTonalButton(onClick = {
+        val at = range.start.toLong() + player.currentPosition
+        scope.launch { message = saveFrame(context, uri, at) }
+    }) { Text("Save current frame as photo") }
     Choices("Speed", listOf(0.5f, 1f, 1.5f, 2f), speed, { "${it}x" }) { speed = it }
     Choices("Rotate left (seen in export)", listOf(0, 90, 180, 270), rotation, { "$it°" }) { rotation = it }
 
@@ -207,8 +215,11 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = mute, onClick = { mute = !mute }, label = { Text("Mute") })
-        FilterChip(selected = gray, onClick = { gray = !gray }, label = { Text("Black & white") })
+        FilterChip(selected = flip, onClick = { flip = !flip }, label = { Text("Flip (mirror)") })
     }
+    Choices("Filter (seen in export)",
+        listOf("None", "Black & white", "Warm", "Cool", "Vivid", "Bright", "Contrast", "Invert"),
+        filter, { it }) { filter = it }
     OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
     FilledTonalButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
         Text(if (second == null) "Merge: add a second video" else "Remove second video")
@@ -269,7 +280,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             }
             w = w / 2 * 2
             h = h / 2 * 2
-            job = export(context, items, speed, rotation, w, h, hevc, mute, gray, caption,
+            job = export(context, items, speed, rotation, w, h, hevc, mute, filter, flip, caption,
                 volume, fps, mbps, ratio != null, music) {
                 job = null
                 message = it

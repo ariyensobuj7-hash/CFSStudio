@@ -49,7 +49,7 @@ private fun Default(title: String, key: String, options: List<Int>, unit: String
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", 0) }
     var value by remember { mutableIntStateOf(prefs.getInt(key, 0)) }
-    Choices(title, options, value, { if (it == 0) "Original/Auto" else "$it$unit" }) {
+    Choices(title, options, value, { if (it == 0) "Original/Auto" else if (unit == "p") resName(it) else "$it$unit" }) {
         value = it
         prefs.edit().putInt(key, it).apply()
     }
