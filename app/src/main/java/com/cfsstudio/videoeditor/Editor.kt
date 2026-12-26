@@ -23,6 +23,8 @@ import androidx.media3.transformer.EncoderUtil
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
+import androidx.compose.foundation.verticalScroll
+import androidx.media3.effect.Presentation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -89,6 +91,9 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     var mute by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("None") }
     var flip by remember { mutableStateOf(false) }
+    var brightness by remember { mutableFloatStateOf(0f) }
+    var contrast by remember { mutableFloatStateOf(0f) }
+    var saturation by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var caption by remember { mutableStateOf("") }
     var second by remember { mutableStateOf<Uri?>(null) }
@@ -98,7 +103,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         }
     }
 
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { ExoPlayer.Builder(context).build().apply { setVideoEffects(emptyList()) } }
     DisposableEffect(Unit) {
         onDispose { job?.cancel(); player.release() }
     }
@@ -134,7 +139,8 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             .put("uri", uri.toString()).put("start", range.start.toDouble()).put("end", range.endInclusive.toDouble())
             .put("speed", speed.toDouble()).put("volume", volume.toDouble()).put("rotation", rotation)
             .put("res", resolution ?: 0).put("fps", fps ?: 0).put("mbps", mbps ?: 0)
-            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip).put("caption", caption)
+            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip)
+            .put("bright", brightness.toDouble()).put("contrast", contrast.toDouble()).put("sat", saturation.toDouble()).put("caption", caption)
             .put("second", second?.toString() ?: "").put("music", music?.toString() ?: "")
             .put("ratio", ratio?.let { "${it.first}:${it.second}" } ?: "")
     }
@@ -150,6 +156,9 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             mute = p.getBoolean("mute")
             filter = p.optString("filter", "None")
             flip = p.optBoolean("flip")
+            brightness = p.optDouble("bright", 0.0).toFloat()
+            contrast = p.optDouble("contrast", 0.0).toFloat()
+            saturation = p.optDouble("sat", 0.0).toFloat()
             caption = p.getString("caption")
             second = p.optString("second").takeIf { it.isNotEmpty() }?.let(Uri::parse)
             music = p.optString("music").takeIf { it.isNotEmpty() }?.let(Uri::parse)
@@ -181,118 +190,158 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     }
     LaunchedEffect(Unit) { saved?.let { restore(it) } }
 
-    AndroidView(
-        factory = { PlayerView(it).apply { this.player = player } },
-        modifier = Modifier.fillMaxWidth().height(240.dp)
-    )
-    Text("Trim: %.1f s to %.1f s".format(range.start / 1000, range.endInclusive / 1000))
-    RangeSlider(
-        value = range,
-        onValueChange = { if (it.endInclusive - it.start >= 500f) range = it },
-        onValueChangeFinished = { reload() },
-        valueRange = 0f..info.durationMs.toFloat(),
-        enabled = job == null
-    )
-    FilledTonalButton(onClick = {
-        val at = range.start.toLong() + player.currentPosition
-        scope.launch { message = saveFrame(context, uri, at) }
-    }) { Text("Save current frame as photo") }
-    Choices("Speed", listOf(0.5f, 1f, 1.5f, 2f), speed, { "${it}x" }) { speed = it }
-    Choices("Rotate left (seen in export)", listOf(0, 90, 180, 270), rotation, { "$it°" }) { rotation = it }
-
+    var tab by remember { mutableIntStateOf(0) }
+    var original by remember { mutableStateOf(false) }
     val sideways = rotation % 180 != 0
     val outW = if (sideways) info.height else info.width
     val outH = if (sideways) info.width else info.height
-    val sizes = listOf<Int?>(null) + listOf(480, 720, 1080, 1440, 2160).filter { it <= minOf(outW, outH) }
-    if (resolution !in sizes) resolution = null
-    Text("Export settings", style = MaterialTheme.typography.headlineSmall)
-    Text("Your video: ${info.width}x${info.height}, $sourceFps FPS. Higher values than the source are hidden. " +
-        "The file is saved as MP4 at the quality you choose.")
-    Choices("Resolution", sizes, resolution, { if (it == null) "Original" else resName(it) }) { resolution = it }
-    val canHevc = remember { EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265).isNotEmpty() }
-    Choices("Codec", if (canHevc) listOf(false, true) else listOf(false), hevc,
-        { if (it) "H.265" else "H.264" }) { hevc = it }
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = mute, onClick = { mute = !mute }, label = { Text("Mute") })
-        FilterChip(selected = flip, onClick = { flip = !flip }, label = { Text("Flip (mirror)") })
-    }
-    Choices("Filter (seen in export)",
-        listOf("None", "Black & white", "Warm", "Cool", "Vivid", "Bright", "Contrast", "Invert"),
-        filter, { it }) { filter = it }
-    OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
-    FilledTonalButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
-        Text(if (second == null) "Merge: add a second video" else "Remove second video")
-    }
-
-    Text("Volume: ${(volume * 100).toInt()}%")
-    Slider(volume, { volume = it }, valueRange = 0f..2f, enabled = !mute)
-    Choices("Crop (center)", listOf(null, 1 to 1, 16 to 9, 9 to 16), ratio,
-        { if (it == null) "None" else "${it.first}:${it.second}" }) { ratio = it }
-    Choices("Frame rate", listOf<Int?>(null) + listOf(24, 30, 60, 90, 120).filter { it < sourceFps }, fps,
-        { if (it == null) "Original" else "$it FPS" }) { fps = it }
-    val rates = listOf(null to "Auto", 4 to "Standard", 8 to "High", 16 to "Very High", 35 to "Maximum")
-    Choices("Quality (video bitrate)", rates.map { it.first }, mbps,
-        { v -> rates.first { it.first == v }.second + if (v == null) "" else " $v Mbps" }) { mbps = it }
-    mbps?.let {
-        val secondMs = second?.let { u -> readInfo(context, u)?.durationMs } ?: 0L
-        val seconds = (range.endInclusive - range.start + secondMs) / 1000 / speed
-        Text("Estimated size: about %.0f MB".format((it * 1_000_000 + 128_000) * seconds / 8 / 1_000_000))
-    }
-
-    FilledTonalButton(onClick = { if (music == null) addMusic.launch(arrayOf("audio/*")) else music = null }) {
-        Text(if (music == null) "Add music you own or licensed" else "Remove music")
-    }
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { step(-1) }, enabled = job == null) { Text("Undo") }
-        FilledTonalButton(onClick = { step(1) }, enabled = job == null && position < history.lastIndex) { Text("Redo") }
-    }
-    FilledTonalButton(onClick = {
-        listOfNotNull(uri, second, music).filter { it.scheme == "content" }.forEach {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    LaunchedEffect(rotation, flip, filter, brightness, contrast, saturation, ratio, caption, original) {
+        delay(150)
+        val effects = mutableListOf<androidx.media3.common.Effect>()
+        if (!original) {
+            effects += lookEffects(rotation, flip, filter, brightness, contrast, saturation)
+            ratio?.let {
+                effects += Presentation.createForAspectRatio(
+                    it.first.toFloat() / it.second, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
             }
+            if (caption.isNotBlank()) effects += textEffect(caption, outH)
         }
-        val project = snapshot()
-        context.getSharedPreferences("projects", 0).edit()
-            .putString(uri.toString(), project.toString()).apply()
-        message = "Project saved"
-    }) { Text("Save project") }
-
-    if (job == null) {
-        Button(onClick = {
-            player.pause()
-            progress = 0
-            message = ""
-            val target = resolution?.let { if (outH > outW) it * outH / outW / 2 * 2 else it }
-            val items = listOfNotNull(item(), second?.let { MediaItem.fromUri(it) })
-            var h = target ?: outH
-            var w = outW * h / outH
-            ratio?.let { (a, b) ->
-                val short = resolution ?: minOf(outW, outH)
-                w = if (a >= b) short * a / b else short
-                h = if (a >= b) short else short * b / a
-                if (resolution == null && (w > outW || h > outH)) {
-                    w = minOf(outW, outH * a / b)
-                    h = w * b / a
+        player.setVideoEffects(effects)
+        player.seekTo(player.currentPosition)
+    }
+    Column(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { PlayerView(it).apply { this.player = player } },
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        )
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { step(-1) }, enabled = job == null) { Text("Undo") }
+            TextButton(onClick = { step(1) }, enabled = job == null && position < history.lastIndex) { Text("Redo") }
+            TextButton(onClick = {
+                listOfNotNull(uri, second, music).filter { it.scheme == "content" }.forEach {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                context.getSharedPreferences("projects", 0).edit()
+                    .putString(uri.toString(), snapshot().toString()).apply()
+                message = "Project saved"
+            }) { Text("Save") }
+            FilterChip(selected = original, onClick = { original = !original }, label = { Text("Original") })
+        }
+        Text(message, Modifier.padding(horizontal = 16.dp))
+        key(tab) {
+            Column(
+                Modifier.fillMaxWidth().height(250.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (tab) {
+                    0 -> {
+                        Text("Trim: %.1f s to %.1f s".format(range.start / 1000, range.endInclusive / 1000))
+                        RangeSlider(
+                            value = range,
+                            onValueChange = { if (it.endInclusive - it.start >= 500f) range = it },
+                            onValueChangeFinished = { reload() },
+                            valueRange = 0f..info.durationMs.toFloat(),
+                            enabled = job == null
+                        )
+                        Choices("Speed", listOf(0.5f, 1f, 1.5f, 2f), speed, { "${it}x" }) { speed = it }
+                        Choices("Rotate left", listOf(0, 90, 180, 270), rotation, { "$it°" }) { rotation = it }
+                        FilterChip(selected = flip, onClick = { flip = !flip }, label = { Text("Flip (mirror)") })
+                        Choices("Crop (center)", listOf(null, 1 to 1, 16 to 9, 9 to 16), ratio,
+                            { if (it == null) "None" else "${it.first}:${it.second}" }) { ratio = it }
+                        FilledTonalButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
+                            Text(if (second == null) "Merge: add a second video" else "Remove second video")
+                        }
+                    }
+                    1 -> {
+                        Choices("Filter", listOf("None", "Black & white", "Warm", "Cool", "Vivid", "Bright", "Contrast", "Invert"),
+                            filter, { it }) { filter = it }
+                        Text("Brightness")
+                        Slider(brightness, { brightness = it }, valueRange = -0.5f..0.5f)
+                        Text("Contrast")
+                        Slider(contrast, { contrast = it }, valueRange = -0.5f..0.5f)
+                        Text("Saturation")
+                        Slider(saturation, { saturation = it }, valueRange = -100f..100f)
+                        FilledTonalButton(onClick = { filter = "None"; brightness = 0f; contrast = 0f; saturation = 0f }) {
+                            Text("Reset color")
+                        }
+                    }
+                    2 -> {
+                        OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
+                        FilledTonalButton(onClick = {
+                            val at = range.start.toLong() + player.currentPosition
+                            scope.launch { message = saveFrame(context, uri, at) }
+                        }) { Text("Save current frame as photo") }
+                    }
+                    3 -> {
+                        FilterChip(selected = mute, onClick = { mute = !mute }, label = { Text("Mute video sound") })
+                        Text("Volume: ${(volume * 100).toInt()}%")
+                        Slider(volume, { volume = it }, valueRange = 0f..2f, enabled = !mute)
+                        FilledTonalButton(onClick = { if (music == null) addMusic.launch(arrayOf("audio/*")) else music = null }) {
+                            Text(if (music == null) "Add music you own or licensed" else "Remove music")
+                        }
+                        Text("Added music is heard in the exported video.")
+                    }
+                    else -> {
+                        Text("Your video: ${info.width}x${info.height}, $sourceFps FPS. Saved as an MP4 file.")
+                        val sizes = listOf<Int?>(null) + listOf(480, 720, 1080, 1440, 2160).filter { it <= minOf(outW, outH) }
+                        if (resolution !in sizes) resolution = null
+                        Choices("Resolution", sizes, resolution, { if (it == null) "Original" else resName(it) }) { resolution = it }
+                        Choices("Frame rate", listOf<Int?>(null) + listOf(24, 30, 60, 90, 120).filter { it < sourceFps }, fps,
+                            { if (it == null) "Original" else "$it FPS" }) { fps = it }
+                        val rates = listOf(null to "Auto", 4 to "Standard", 8 to "High", 16 to "Very High", 35 to "Maximum")
+                        Choices("Quality (video bitrate)", rates.map { it.first }, mbps,
+                            { v -> rates.first { it.first == v }.second + if (v == null) "" else " $v Mbps" }) { mbps = it }
+                        val canHevc = remember { EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265).isNotEmpty() }
+                        Choices("Codec", if (canHevc) listOf(false, true) else listOf(false), hevc,
+                            { if (it) "H.265" else "H.264" }) { hevc = it }
+                        mbps?.let {
+                            val secondMs = second?.let { u -> readInfo(context, u)?.durationMs } ?: 0L
+                            val seconds = (range.endInclusive - range.start + secondMs) / 1000 / speed
+                            Text("Estimated size: about %.0f MB".format((it * 1_000_000 + 128_000) * seconds / 8 / 1_000_000))
+                        }
+                        Text("Stay on this screen until export finishes.")
+                    }
                 }
             }
-            w = w / 2 * 2
-            h = h / 2 * 2
-            job = export(context, items, speed, rotation, w, h, hevc, mute, filter, flip, caption,
-                volume, fps, mbps, ratio != null, music) {
-                job = null
-                message = it
+        }
+        if (job == null) {
+            Button(onClick = {
+                player.pause()
+                progress = 0
+                message = ""
+                val target = resolution?.let { if (outH > outW) it * outH / outW / 2 * 2 else it }
+                var h = target ?: outH
+                var w = outW * h / outH
+                ratio?.let { (x, y) ->
+                    val short = resolution ?: minOf(outW, outH)
+                    w = if (x >= y) short * x / y else short
+                    h = if (x >= y) short else short * y / x
+                    if (resolution == null && (w > outW || h > outH)) {
+                        w = minOf(outW, outH * x / y)
+                        h = w * y / x
+                    }
+                }
+                val items = listOfNotNull(item(), second?.let { MediaItem.fromUri(it) })
+                job = export(context, items, speed, rotation, w / 2 * 2, h / 2 * 2, hevc, mute, filter, flip, caption,
+                    volume, fps, mbps, ratio != null, music, brightness, contrast, saturation) {
+                    job = null
+                    message = it
+                }
+            }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Text("Export: ${resolution?.let { resName(it) } ?: "Original"}, ${fps?.let { "$it FPS" } ?: "original FPS"}")
             }
-        }, Modifier.fillMaxWidth()) { Text("Export: ${resolution?.let { resName(it) } ?: "Original"}, ${fps?.let { "$it FPS" } ?: "original FPS"}") }
-    } else {
-        LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
-        FilledTonalButton(onClick = { job?.cancel(); job = null; message = "Export cancelled" }) {
-            Text("Cancel ($progress%)")
+        } else {
+            LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
+            TextButton(onClick = { job?.cancel(); job = null; message = "Export cancelled" }) { Text("Cancel ($progress%)") }
+        }
+        TabRow(selectedTabIndex = tab) {
+            listOf("Edit", "Color", "Text", "Audio", "Export").forEachIndexed { i, name ->
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name, maxLines = 1) })
+            }
         }
     }
-    Text(message)
 }
 
 @Composable

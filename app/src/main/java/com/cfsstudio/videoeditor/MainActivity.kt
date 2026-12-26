@@ -3,6 +3,7 @@ package com.cfsstudio.videoeditor
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +61,15 @@ class MainActivity : ComponentActivity() {
                 video = it
             }
         }
+        val open = video
+        if (open != null) {
+            BackHandler { video = null }
+            Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+                TextButton(onClick = { video = null }) { Text("‹ Home") }
+                key(open, project) { Editor(open, project) }
+            }
+            return
+        }
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -71,7 +81,7 @@ class MainActivity : ComponentActivity() {
                     color = Color.White)
             }
             Button(onClick = { picker.launch(arrayOf("video/*")) }, Modifier.fillMaxWidth()) {
-                Text("Import video")
+                Text("+ Create New Project")
             }
             LinkImport { project = null; video = it }
             FilledTonalButton(onClick = {
@@ -87,7 +97,6 @@ class MainActivity : ComponentActivity() {
                     Text("Project ${i + 1}: ${Uri.parse(p.getString("uri")).lastPathSegment}")
                 }
             }
-            video?.let { uri -> key(uri, project) { Editor(uri, project) } }
             History()
             settings()
         }

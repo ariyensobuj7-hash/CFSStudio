@@ -36,7 +36,7 @@ import java.io.File
 fun export(
     context: Context, items: List<MediaItem>, speed: Float, rotation: Int,
     width: Int, height: Int, hevc: Boolean, mute: Boolean, filter: String, flip: Boolean, caption: String,
-    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, done: (String) -> Unit
+    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, brightness: Float, contrast: Float, saturation: Float, done: (String) -> Unit
 ): Transformer {
     fun edited(item: MediaItem, first: Boolean): EditedMediaItem {
         val video = mutableListOf<Effect>()
@@ -45,36 +45,18 @@ fun export(
             video += SpeedChangeEffect(speed)
             audio += SonicAudioProcessor().apply { setSpeed(speed) }
         }
-        if (first && rotation != 0) {
-            video += ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation.toFloat()).build()
-        }
         if (volume != 1f) {
             val mixer = ChannelMixingAudioProcessor()
             for (n in 1..2) mixer.putChannelMixingMatrix(ChannelMixingMatrix.create(n, n).scaleBy(volume))
             audio += mixer
         }
         if (fps != null) video += FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())
+        video += lookEffects(if (first) rotation else 0, flip, filter, brightness, contrast, saturation)
         video += Presentation.createForWidthAndHeight(
             width, height,
             if (crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
-        if (flip) video += ScaleAndRotateTransformation.Builder().setScale(-1f, 1f).build()
-        fun tint(r: Float, b: Float) = RgbAdjustment.Builder().setRedScale(r).setBlueScale(b).build()
-        when (filter) {
-            "Black & white" -> video += RgbFilter.createGrayscaleFilter()
-            "Invert" -> video += RgbFilter.createInvertedFilter()
-            "Warm" -> video += tint(1.15f, 0.85f)
-            "Cool" -> video += tint(0.85f, 1.15f)
-            "Vivid" -> video += HslAdjustment.Builder().adjustSaturation(35f).build()
-            "Bright" -> video += Brightness(0.12f)
-            "Contrast" -> video += Contrast(0.25f)
-        }
-        if (caption.isNotBlank()) {
-            val text = SpannableString(caption)
-            text.setSpan(AbsoluteSizeSpan(height / 15), 0, text.length, 0)
-            text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, 0)
-            video += OverlayEffect(ImmutableList.of<TextureOverlay>(TextOverlay.createStaticTextOverlay(text)))
-        }
+        if (caption.isNotBlank()) video += textEffect(caption, height)
         return EditedMediaItem.Builder(item).setRemoveAudio(mute).setEffects(Effects(audio, video)).build()
     }
 
@@ -131,4 +113,33 @@ private fun save(context: Context, file: File) {
         resolver.delete(uri, null, null)
         throw e
     }
+}
+
+fun lookEffects(
+    rotation: Int, flip: Boolean, filter: String, brightness: Float, contrast: Float, saturation: Float
+): List<Effect> {
+    val list = mutableListOf<Effect>()
+    if (rotation != 0) list += ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation.toFloat()).build()
+    if (flip) list += ScaleAndRotateTransformation.Builder().setScale(-1f, 1f).build()
+    fun tint(r: Float, b: Float) = RgbAdjustment.Builder().setRedScale(r).setBlueScale(b).build()
+    when (filter) {
+        "Black & white" -> list += RgbFilter.createGrayscaleFilter()
+        "Invert" -> list += RgbFilter.createInvertedFilter()
+        "Warm" -> list += tint(1.15f, 0.85f)
+        "Cool" -> list += tint(0.85f, 1.15f)
+        "Vivid" -> list += HslAdjustment.Builder().adjustSaturation(35f).build()
+        "Bright" -> list += Brightness(0.12f)
+        "Contrast" -> list += Contrast(0.25f)
+    }
+    if (brightness != 0f) list += Brightness(brightness)
+    if (contrast != 0f) list += Contrast(contrast)
+    if (saturation != 0f) list += HslAdjustment.Builder().adjustSaturation(saturation).build()
+    return list
+}
+
+fun textEffect(caption: String, height: Int): Effect {
+    val text = SpannableString(caption)
+    text.setSpan(AbsoluteSizeSpan(height / 15), 0, text.length, 0)
+    text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, 0)
+    return OverlayEffect(ImmutableList.of<TextureOverlay>(TextOverlay.createStaticTextOverlay(text)))
 }
