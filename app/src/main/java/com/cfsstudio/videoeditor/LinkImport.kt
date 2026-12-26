@@ -20,7 +20,7 @@ fun LinkImport(onReady: (Uri) -> Unit) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Direct video link (https)") })
-    OutlinedButton(enabled = !busy, onClick = {
+    FilledTonalButton(enabled = !busy, onClick = {
         val uri = Uri.parse(link.trim())
         val type = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
         if (uri.scheme != "https" || type !in listOf("mp4", "webm", "mov", "mkv")) {

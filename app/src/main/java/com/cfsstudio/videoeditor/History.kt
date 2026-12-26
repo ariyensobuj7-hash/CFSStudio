@@ -37,7 +37,7 @@ private fun load(context: Context): List<Saved> {
 fun History() {
     val context = LocalContext.current
     var items by remember { mutableStateOf(load(context)) }
-    OutlinedButton(onClick = { items = load(context) }) { Text("Refresh export history") }
+    FilledTonalButton(onClick = { items = load(context) }) { Text("Refresh export history") }
     items.forEach { video ->
         Text(video.details)
         Row {

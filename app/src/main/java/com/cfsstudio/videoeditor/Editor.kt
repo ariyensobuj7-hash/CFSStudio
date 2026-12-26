@@ -197,7 +197,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     val outH = if (sideways) info.width else info.height
     val sizes = listOf<Int?>(null) + listOf(480, 720, 1080, 1440, 2160).filter { it <= minOf(outW, outH) }
     if (resolution !in sizes) resolution = null
-    Choices("Resolution", sizes, resolution, { if (it == null) "Original" else "${it}p" }) { resolution = it }
+    Text("Export settings", style = MaterialTheme.typography.headlineSmall)
+    Text("Your video: ${info.width}x${info.height}, $sourceFps FPS. Higher values than the source are hidden. " +
+        "The file is saved as MP4 at the quality you choose.")
+    Choices("Resolution", sizes, resolution, { if (it == null) "Original" else resName(it) }) { resolution = it }
     val canHevc = remember { EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265).isNotEmpty() }
     Choices("Codec", if (canHevc) listOf(false, true) else listOf(false), hevc,
         { if (it) "H.265" else "H.264" }) { hevc = it }
@@ -207,7 +210,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         FilterChip(selected = gray, onClick = { gray = !gray }, label = { Text("Black & white") })
     }
     OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
-    OutlinedButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
+    FilledTonalButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
         Text(if (second == null) "Merge: add a second video" else "Remove second video")
     }
 
@@ -226,15 +229,15 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
         Text("Estimated size: about %.0f MB".format((it * 1_000_000 + 128_000) * seconds / 8 / 1_000_000))
     }
 
-    OutlinedButton(onClick = { if (music == null) addMusic.launch(arrayOf("audio/*")) else music = null }) {
+    FilledTonalButton(onClick = { if (music == null) addMusic.launch(arrayOf("audio/*")) else music = null }) {
         Text(if (music == null) "Add music you own or licensed" else "Remove music")
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { step(-1) }, enabled = job == null) { Text("Undo") }
-        OutlinedButton(onClick = { step(1) }, enabled = job == null && position < history.lastIndex) { Text("Redo") }
+        FilledTonalButton(onClick = { step(-1) }, enabled = job == null) { Text("Undo") }
+        FilledTonalButton(onClick = { step(1) }, enabled = job == null && position < history.lastIndex) { Text("Redo") }
     }
-    OutlinedButton(onClick = {
+    FilledTonalButton(onClick = {
         listOfNotNull(uri, second, music).filter { it.scheme == "content" }.forEach {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -271,10 +274,10 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                 job = null
                 message = it
             }
-        }, Modifier.fillMaxWidth()) { Text("Export MP4") }
+        }, Modifier.fillMaxWidth()) { Text("Export: ${resolution?.let { resName(it) } ?: "Original"}, ${fps?.let { "$it FPS" } ?: "original FPS"}") }
     } else {
         LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
-        OutlinedButton(onClick = { job?.cancel(); job = null; message = "Export cancelled" }) {
+        FilledTonalButton(onClick = { job?.cancel(); job = null; message = "Export cancelled" }) {
             Text("Cancel ($progress%)")
         }
     }
@@ -283,10 +286,18 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
 
 @Composable
 fun <T> Choices(title: String, options: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
-    Text(title)
+    Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach {
             FilterChip(selected = it == selected, onClick = { onPick(it) }, label = { Text(label(it)) })
         }
     }
+}
+
+fun resName(p: Int) = when (p) {
+    720 -> "720p HD"
+    1080 -> "1080p Full HD"
+    1440 -> "2K"
+    2160 -> "4K"
+    else -> "${p}p"
 }
