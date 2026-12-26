@@ -20,9 +20,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 
-private data class Saved(val uri: Uri, val details: String)
+data class Saved(val uri: Uri, val details: String)
 
-private fun load(context: Context): List<Saved> {
+fun load(context: Context): List<Saved> {
     val columns = arrayOf(Media._ID, Media.DISPLAY_NAME, Media.WIDTH, Media.HEIGHT, Media.SIZE, Media.DATE_ADDED)
     val list = mutableListOf<Saved>()
     context.contentResolver.query(

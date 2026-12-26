@@ -22,6 +22,13 @@ fun Settings(dark: Boolean, onDark: (Boolean) -> Unit) {
         Text("Dark mode", Modifier.weight(1f))
         Switch(dark, onDark)
     }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("বাংলা (home and editor tabs)", Modifier.weight(1f))
+        Switch(bangla, {
+            bangla = it
+            context.getSharedPreferences("settings", 0).edit().putBoolean("bn", it).apply()
+        })
+    }
     Default("Default resolution", "res", listOf(0, 480, 720, 1080, 1440, 2160), "p")
     Default("Default frame rate", "fps", listOf(0, 24, 30, 60, 90, 120), " FPS")
     Default("Default video bitrate", "mbps", listOf(0, 4, 8, 16, 35), " Mbps")

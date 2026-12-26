@@ -36,7 +36,7 @@ import java.io.File
 fun export(
     context: Context, items: List<MediaItem>, speed: Float, rotation: Int,
     width: Int, height: Int, hevc: Boolean, mute: Boolean, filter: String, flip: Boolean, caption: String,
-    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, brightness: Float, contrast: Float, saturation: Float, fade: Boolean, subtitles: String, done: (String) -> Unit
+    volume: Float, fps: Int?, mbps: Int?, crop: Boolean, music: android.net.Uri?, brightness: Float, contrast: Float, saturation: Float, fade: Boolean, subtitles: String, sticker: String, kbps: Int, fx: String, done: (String) -> Unit
 ): Transformer {
     fun edited(item: MediaItem, first: Boolean, offsetMs: Long, lengthMs: Long?): EditedMediaItem {
         val video = mutableListOf<Effect>()
@@ -56,8 +56,10 @@ fun export(
             width, height,
             if (crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
+        video += motionEffects(fx)
         if (caption.isNotBlank()) video += textEffect(caption, height)
         if (subtitles.isNotBlank()) video += subtitleEffect(subtitles, height, offsetMs)
+        if (sticker.isNotEmpty()) video += stickerEffect(sticker, height)
         if (fade) video += fadeEffect(lengthMs)
         return EditedMediaItem.Builder(item).setRemoveAudio(mute).setEffects(Effects(audio, video)).build()
     }
@@ -67,6 +69,7 @@ fun export(
     if (mbps != null) {
         encoders.setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(mbps * 1_000_000).build())
     }
+    encoders.setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(kbps * 1000).build())
     val transformer = Transformer.Builder(context)
         .setEncoderFactory(encoders.build())
         .setVideoMimeType(if (hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
@@ -150,5 +153,11 @@ fun textEffect(caption: String, height: Int): Effect {
     val text = SpannableString(caption)
     text.setSpan(AbsoluteSizeSpan(height / 15), 0, text.length, 0)
     text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, 0)
+    return OverlayEffect(ImmutableList.of<TextureOverlay>(TextOverlay.createStaticTextOverlay(text)))
+}
+
+fun stickerEffect(emoji: String, height: Int): Effect {
+    val text = SpannableString(emoji + "\n".repeat(6))
+    text.setSpan(AbsoluteSizeSpan(height / 10), 0, text.length, 0)
     return OverlayEffect(ImmutableList.of<TextureOverlay>(TextOverlay.createStaticTextOverlay(text)))
 }

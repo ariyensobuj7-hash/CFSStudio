@@ -92,6 +92,9 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     var filter by remember { mutableStateOf("None") }
     var flip by remember { mutableStateOf(false) }
     var fade by remember { mutableStateOf(false) }
+    var sticker by remember { mutableStateOf("") }
+    var fx by remember { mutableStateOf("None") }
+    var kbps by remember { mutableIntStateOf(128) }
     var subtitles by remember { mutableStateOf("") }
     var cuts by remember { mutableStateOf(listOf<Long>()) }
     var removed by remember { mutableStateOf(setOf<Long>()) }
@@ -149,7 +152,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             .put("uri", uri.toString()).put("start", range.start.toDouble()).put("end", range.endInclusive.toDouble())
             .put("speed", speed.toDouble()).put("volume", volume.toDouble()).put("rotation", rotation)
             .put("res", resolution ?: 0).put("fps", fps ?: 0).put("mbps", mbps ?: 0)
-            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip).put("fade", fade).put("subs", subtitles)
+            .put("hevc", hevc).put("mute", mute).put("filter", filter).put("flip", flip).put("fade", fade).put("sticker", sticker).put("fx", fx).put("kbps", kbps).put("subs", subtitles)
             .put("cuts", cuts.joinToString(",")).put("removed", removed.joinToString(","))
             .put("bright", brightness.toDouble()).put("contrast", contrast.toDouble()).put("sat", saturation.toDouble()).put("caption", caption)
             .put("second", second?.toString() ?: "").put("music", music?.toString() ?: "")
@@ -168,6 +171,9 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
             filter = p.optString("filter", "None")
             flip = p.optBoolean("flip")
             fade = p.optBoolean("fade")
+            sticker = p.optString("sticker")
+            fx = p.optString("fx", "None")
+            kbps = p.optInt("kbps", 128)
             subtitles = p.optString("subs")
             cuts = p.optString("cuts").split(",").mapNotNull { it.toLongOrNull() }
             removed = p.optString("removed").split(",").mapNotNull { it.toLongOrNull() }.toSet()
@@ -210,19 +216,22 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
     val sideways = rotation % 180 != 0
     val outW = if (sideways) info.height else info.width
     val outH = if (sideways) info.width else info.height
-    LaunchedEffect(rotation, flip, filter, brightness, contrast, saturation, ratio, caption, original) {
+    LaunchedEffect(rotation, flip, filter, brightness, contrast, saturation, ratio, caption, sticker, fx, original) {
         delay(150)
         val effects = mutableListOf<androidx.media3.common.Effect>()
         if (!original) {
             effects += lookEffects(rotation, flip, filter, brightness, contrast, saturation)
+            effects += motionEffects(fx)
             ratio?.let {
                 effects += Presentation.createForAspectRatio(
                     it.first.toFloat() / it.second, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
             }
             if (caption.isNotBlank()) effects += textEffect(caption, outH)
+            if (sticker.isNotEmpty()) effects += stickerEffect(sticker, outH)
         }
         player.setVideoEffects(effects)
         player.seekTo(player.currentPosition)
+        if (fx != "None" && !original && job == null) player.play()
     }
     Column(Modifier.fillMaxSize()) {
         AndroidView(
@@ -287,13 +296,14 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                         Choices("Speed", listOf(0.5f, 1f, 1.5f, 2f), speed, { "${it}x" }) { speed = it }
                         Choices("Rotate left", listOf(0, 90, 180, 270), rotation, { "$it°" }) { rotation = it }
                         FilterChip(selected = flip, onClick = { flip = !flip }, label = { Text("Flip (mirror)") })
-                        Choices("Crop (center)", listOf(null, 1 to 1, 16 to 9, 9 to 16), ratio,
+                        Choices("Crop (center)", listOf(null, 1 to 1, 16 to 9, 9 to 16, 4 to 5), ratio,
                             { if (it == null) "None" else "${it.first}:${it.second}" }) { ratio = it }
                         FilledTonalButton(onClick = { if (second == null) addClip.launch(arrayOf("video/*")) else second = null }) {
                             Text(if (second == null) "Merge: add a second video" else "Remove second video")
                         }
                     }
                     1 -> {
+                        Choices("✨ Video effects (moving)", effectNames, fx, { it }) { fx = it }
                         Choices("Filter", listOf("None", "Black & white", "Warm", "Cool", "Vivid", "Bright", "Contrast", "Invert"),
                             filter, { it }) { filter = it }
                         Text("Brightness")
@@ -307,6 +317,8 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                         }
                     }
                     2 -> {
+                        Choices("Sticker", listOf("", "🔥", "❤️", "⭐", "😂", "🎉", "👍", "😎", "👑", "💯", "🎵", "✨", "🌹", "🚀"), sticker,
+                            { if (it.isEmpty()) "None" else it }) { sticker = it }
                         OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), label = { Text("Text on video") })
                         OutlinedTextField(subtitles, { subtitles = it }, Modifier.fillMaxWidth(), minLines = 3,
                             label = { Text("Subtitles (English), one per line") },
@@ -325,14 +337,24 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                             Text(if (music == null) "Add music you own or licensed" else "Remove music")
                         }
                         Text("Added music is heard in the exported video.")
+                        Choices("Audio quality", listOf(96, 128, 192, 256), kbps, { "$it kbps" }) { kbps = it }
                     }
                     else -> {
                         Text("Your video: ${info.width}x${info.height}, $sourceFps FPS. Saved as an MP4 file.")
                         val sizes = listOf<Int?>(null) + listOf(480, 720, 1080, 1440, 2160).filter { it <= minOf(outW, outH) }
                         if (resolution !in sizes) resolution = null
                         Choices("Resolution", sizes, resolution, { if (it == null) "Original" else resName(it) }) { resolution = it }
-                        Choices("Frame rate", listOf<Int?>(null) + listOf(24, 30, 60, 90, 120).filter { it < sourceFps }, fps,
-                            { if (it == null) "Original" else "$it FPS" }) { fps = it }
+                        Text("Frame rate", color = MaterialTheme.colorScheme.primary)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf<Int?>(null, 24, 30, 60, 90, 120).forEach {
+                                FilterChip(
+                                    selected = fps == it, onClick = { fps = it },
+                                    enabled = it == null || it < sourceFps,
+                                    label = { Text(if (it == null) "Original" else "$it FPS") }
+                                )
+                            }
+                        }
+                        Text("Grey rates are not below your video's $sourceFps FPS. Original keeps $sourceFps FPS.")
                         val rates = listOf(null to "Auto", 4 to "Standard", 8 to "High", 16 to "Very High", 35 to "Maximum")
                         Choices("Quality (video bitrate)", rates.map { it.first }, mbps,
                             { v -> rates.first { it.first == v }.second + if (v == null) "" else " $v Mbps" }) { mbps = it }
@@ -342,7 +364,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                         mbps?.let {
                             val secondMs = second?.let { u -> readInfo(context, u)?.durationMs } ?: 0L
                             val seconds = (kept().sumOf { p -> p.second - p.first } + secondMs) / 1000f / speed
-                            Text("Estimated size: about %.0f MB".format((it * 1_000_000 + 128_000) * seconds / 8 / 1_000_000))
+                            Text("Estimated size: about %.0f MB".format((it * 1_000_000 + kbps * 1000) * seconds / 8 / 1_000_000))
                         }
                         Text("Stay on this screen until export finishes.")
                     }
@@ -369,7 +391,7 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                 val items = clips() + listOfNotNull(second?.let { MediaItem.fromUri(it) })
                 job = export(context, items, speed, rotation, w / 2 * 2, h / 2 * 2, hevc, mute, filter, flip, caption,
                     volume, fps, mbps, ratio != null, music, brightness, contrast, saturation,
-                    fade, subtitles) {
+                    fade, subtitles, sticker, kbps, fx) {
                     job = null
                     message = it
                 }
@@ -377,11 +399,11 @@ fun Editor(uri: Uri, saved: org.json.JSONObject? = null) {
                 Text("Export: ${resolution?.let { resName(it) } ?: "Original"}, ${fps?.let { "$it FPS" } ?: "original FPS"}")
             }
         } else {
-            LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
-            TextButton(onClick = { job?.cancel(); job = null; message = "Export cancelled" }) { Text("Cancel ($progress%)") }
+            ExportProgress(progress) { job?.cancel(); job = null; message = "Export cancelled" }
         }
+        if (message.startsWith("Saved")) ExportDone { message = "" }
         TabRow(selectedTabIndex = tab) {
-            listOf("Edit", "Color", "Text", "Audio", "Export").forEachIndexed { i, name ->
+            listOf(tr("Edit", "এডিট"), tr("Effects", "ইফেক্ট"), tr("Text", "লেখা"), tr("Audio", "অডিও"), tr("Export", "সেভ")).forEachIndexed { i, name ->
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name, maxLines = 1) },
                     icon = { Text(listOf("✂️", "🎨", "🔤", "🎵", "🚀")[i]) })
             }
